@@ -176,6 +176,13 @@ label{
  padding:10px 5px;
 }
 .set-row button{padding:10px 0}
+.set-stepper{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;min-width:0}
+.set-stepper input{grid-column:1/-1;min-width:0}
+.set-stepper button{
+ min-width:0;min-height:44px;padding:0;font-size:19px;
+ background:#ffffff20;border:1px solid #ffffff40;
+}
+.set-stepper button.step-up{background:#3279ed}
 .picker{display:grid;gap:7px}
 .picker button{text-align:left;background:#ffffff24}
 .picker button:disabled{opacity:.4}
@@ -1006,7 +1013,7 @@ function syncTrainingWeight(s){
 }
 
 function previousExercise(id,excludeId=null){
- const list=[...sessions]
+ const list=[...sessions].reverse()
  .filter(s=>s.id!==excludeId&&
  s.exercises.some(e=>e.exerciseId===id))
  .sort((a,b)=>b.date.localeCompare(a.date));
@@ -1104,6 +1111,40 @@ function renderPicker(){
  }
 }
 
+function setStepper(set,key,index,step,label,placeholder){
+ const group=node("div","","set-stepper");
+ const input=document.createElement("input");
+ input.type="number";
+ input.min="0";
+ input.step=String(step);
+ input.inputMode=step===1?"numeric":"decimal";
+ input.placeholder=placeholder;
+ input.value=set[key]??"";
+ input.setAttribute("aria-label",label+" Satz "+(index+1));
+
+ function persist(){
+ set[key]=input.value;
+ if(save())markTrainingSaved();
+ }
+
+ input.oninput=persist;
+ const adjust=direction=>{
+ const value=input.valueAsNumber;
+ const next=Math.max(0,Math.round(
+ ((Number.isFinite(value)?value:0)+direction*step)*100
+ )/100);
+ input.value=String(next);
+ persist();
+ };
+
+ const down=btn("−",()=>adjust(-1));
+ const up=btn("+",()=>adjust(1),"step-up");
+ down.setAttribute("aria-label",label+" verringern, Satz "+(index+1));
+ up.setAttribute("aria-label",label+" erhöhen, Satz "+(index+1));
+ group.append(input,down,up);
+ return group;
+}
+
 function renderTrainingExercises(){
  const box=$("trainingExercises");
  box.replaceChildren();
@@ -1161,37 +1202,9 @@ function renderTrainingExercises(){
 
  row.append(node("span",String(i+1)+"."));
 
- const kg=document.createElement("input");
- kg.type="number";
- kg.min="0";
- kg.step="0.5";
- kg.placeholder="kg";
- kg.value=set.kg??"";
- kg.setAttribute("aria-label","Gewicht Satz "+(i+1));
-
- kg.oninput=()=>{
- set.kg=kg.value;
- save();
- markTrainingSaved();
- };
-
- const reps=document.createElement("input");
- reps.type="number";
- reps.min="0";
- reps.step="1";
- reps.placeholder="Wdh.";
- reps.value=set.reps??"";
- reps.setAttribute("aria-label","Wiederholungen Satz "+(i+1));
-
- reps.oninput=()=>{
- set.reps=reps.value;
- save();
- markTrainingSaved();
- };
-
  row.append(
- kg,
- reps,
+ setStepper(set,"kg",i,0.5,"Gewicht","kg"),
+ setStepper(set,"reps",i,1,"Wiederholungen","Wdh."),
  btn("×",()=>{
  if(!confirm("Diesen Satz entfernen?"))return;
  ex.sets.splice(i,1);
@@ -1230,9 +1243,33 @@ function newTraining(){
  sessions=sessions.filter(s=>s.id!==current.id);
  }
 
+ const date=today();
+ const template=[...sessions].reverse()
+ .filter(s=>s.date<=date&&Array.isArray(s.exercises)&&s.exercises.length)
+ .sort((a,b)=>b.date.localeCompare(a.date))[0];
+
  activeSessionId=null;
- save();
+ if(template){
+ const session={
+ id:uid(),
+ date,
+ bodyweight:null,
+ notes:"",
+ exercises:template.exercises.map(ex=>({
+ ...ex,
+ sets:ex.sets.map(set=>({...set}))
+ }))
+ };
+ sessions.push(session);
+ activeSessionId=session.id;
+ }
+
+ const saved=save();
  renderTraining();
+ if(template&&saved){
+ setStatus("trainingStatus","Letztes Training übernommen · automatisch gespeichert");
+ }
+ renderDashboard();
 }
 
 function editTraining(id){
