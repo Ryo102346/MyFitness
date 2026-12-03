@@ -194,6 +194,11 @@ label{
  margin-top:12px;
 }
 .chart svg{width:100%;height:100%}
+.weight-trend{
+ margin:8px 0 0;padding:10px 12px;
+ border-radius:10px;background:#ffffff16;
+ font-size:13px;line-height:1.45;
+}
 .empty{padding:12px 0;font-size:13px;color:#e2e8f0}
 .save-status{
  display:inline-flex;
@@ -280,6 +285,7 @@ label{
 
 <h3>Mein Gewichtsverlauf</h3>
 <div id="homeWeightChart" class="chart"></div>
+<p id="homeWeightChartTrend" class="weight-trend" aria-live="polite"></p>
 
 </section>
 
@@ -518,6 +524,7 @@ wird es automatisch gespeichert.
 
 <h3>Gewichtsverlauf</h3>
 <div id="weightChart" class="chart"></div>
+<p id="weightChartTrend" class="weight-trend" aria-live="polite"></p>
 
 <h3>Gespeicherte Werte</h3>
 <div id="weightList"></div>
@@ -937,18 +944,52 @@ function renderDashboard(){
 
 /* GEWICHTSDIAGRAMM AUF HAUPTSEITE */
 
-function renderHomeWeightChart(){
- const records=[...bodyweights]
- .filter(w=>
- Number.isFinite(Number(w.weight))&&Number(w.weight)>0
- )
- .sort((a,b)=>a.date.localeCompare(b.date))
- .map(w=>({
- label:dateLabel(w.date),
- value:Number(w.weight)
- }));
+function mean(values){
+ return values.reduce((sum,value)=>sum+value,0)/values.length;
+}
 
- drawChart("homeWeightChart",records,"kg");
+function weightChartRecords(){
+ const days=new Map();
+ for(const record of bodyweights){
+ const date=record?.date;
+ const value=Number(record?.weight);
+ if(typeof date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(date)||
+ !Number.isFinite(value)||value<=0)continue;
+ if(!days.has(date))days.set(date,[]);
+ days.get(date).push(value);
+ }
+ return [...days.entries()]
+ .sort(([a],[b])=>a.localeCompare(b))
+ .map(([date,values])=>({label:dateLabel(date),value:mean(values)}));
+}
+
+function renderWeightOverview(id){
+ const records=weightChartRecords();
+ const average=records.length?mean(records.map(p=>p.value)):null;
+ drawChart(id,records,"kg",{average});
+
+ const comment=$(id+"Trend");
+ if(records.length<4){
+ comment.textContent=records.length
+ ?"Noch kein Trend: Dafür braucht es Messungen an mindestens 4 verschiedenen Tagen."
+ :"Noch kein Trend: Es sind keine Gewichtsmessungen gespeichert.";
+ return;
+ }
+
+ const n=records.length>=6?3:2;
+ const earlier=mean(records.slice(-2*n,-n).map(p=>p.value));
+ const recent=mean(records.slice(-n).map(p=>p.value));
+ const delta=Math.round((recent-earlier)*100)/100;
+ const direction=Math.abs(delta)<0.2
+ ?"weitgehend stabil"
+ :delta<0?"sinkend":"steigend";
+ const signed=(delta<0?"−":delta>0?"+":"")+fmt(Math.abs(delta));
+ comment.textContent="Trend: "+direction+" ("+signed+" kg). Ø der letzten "+
+ n+" Messtage gegenüber den "+n+" davor.";
+}
+
+function renderHomeWeightChart(){
+ renderWeightOverview("homeWeightChart");
 }
 
 /* TRAINING – AUTOMATISCH SPEICHERN */
@@ -1595,17 +1636,7 @@ function renderWeightList(){
 }
 
 function renderWeightChart(){
- drawChart(
- "weightChart",
- [...bodyweights]
- .filter(w=>Number.isFinite(Number(w.weight))&&Number(w.weight)>0)
- .sort((a,b)=>a.date.localeCompare(b.date))
- .map(w=>({
- label:dateLabel(w.date),
- value:Number(w.weight)
- })),
- "kg"
- );
+ renderWeightOverview("weightChart");
 }
 
 function renderWeights(){
@@ -1621,7 +1652,7 @@ $("weightValue").oninput=weightChanged;
 
 /* DIAGRAMME */
 
-function drawChart(id,points,unit){
+function drawChart(id,points,unit,{average=null}={}){
  const box=$(id);
  box.replaceChildren();
 
@@ -1679,6 +1710,24 @@ function drawChart(id,points,unit){
  x:L-6,y:yy+4,fill:"#e2e8f0",
  "font-size":10,"text-anchor":"end"
  },fmt(value));
+ }
+
+ if(Number.isFinite(average)){
+ const yy=y(average);
+ const averageLabel="Ø "+fmt(average)+" "+unit;
+ svg.setAttribute("role","img");
+ svg.setAttribute("aria-label","Gewichtsverlauf. "+averageLabel+" über alle angezeigten Messtage.");
+ shape("line",{
+ x1:L,y1:yy,x2:W-R,y2:yy,stroke:"#8ee8ff",
+ "stroke-width":2,"stroke-dasharray":"6 4"
+ });
+ shape("line",{
+ x1:L,y1:9,x2:L+16,y2:9,stroke:"#8ee8ff",
+ "stroke-width":2,"stroke-dasharray":"5 3"
+ });
+ shape("text",{
+ x:L+21,y:13,fill:"#8ee8ff","font-size":12
+ },averageLabel);
  }
 
  if(points.length>1){
